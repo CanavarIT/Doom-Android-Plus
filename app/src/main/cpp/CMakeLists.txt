@@ -29,7 +29,7 @@ add_library(main SHARED
         hu_stuff.c
         info.c
         i_sound.c
-        #i_mamusic.c
+        i_mamusic.c
         i_masound.c
         i_system.c
         i_timer.c
@@ -87,7 +87,8 @@ add_library(main SHARED
         doomgeneric.c
         doomgeneric_android.c
         AndroidRenderer.c
-        AndroidDriver.c)
+        AndroidDriver.c
+        android_ui.c)
 
 target_include_directories(main PRIVATE
         ${ANDROID_NDK}/sources/android/native_app_glue)
@@ -97,4 +98,5 @@ target_link_libraries(main
         native_app_glue
         EGL
         GLESv2
-        log)
+        log
+        m)

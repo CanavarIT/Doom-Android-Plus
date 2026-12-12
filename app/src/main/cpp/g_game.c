@@ -216,7 +216,7 @@ static char     savedescription[32];
 mobj_t *bodyque[BODYQUESIZE];
 int bodyqueslot;
 
-int             vanilla_savegame_limit = 1;
+int             vanilla_savegame_limit = 0;
 int             vanilla_demo_limit = 1;
 
 static boolean WeaponSelectable(weapontype_t weapon)
@@ -772,7 +772,7 @@ boolean G_Responder(event_t *ev)
         return False; // always let key up events filter down
     case ev_mouse:
         SetMouseButtons(ev->data1);
-        mousex = ev->data2*(mouseSensitivity+5)/10;
+        mousex += ev->data2*(mouseSensitivity+5)/10;
         mousey = ev->data3*(mouseSensitivity+5)/10;
         return True; // eat events
     case ev_joystick:
@@ -2135,4 +2135,11 @@ boolean G_CheckDemoStatus(void)
     } 
 	 
     return False;
+}
+
+// Touch buttons: switch to the previous (-1) or next (1) owned weapon
+void G_CycleWeapon(int direction)
+{
+    if (gamestate == GS_LEVEL && !demoplayback)
+        next_weapon = direction;
 }

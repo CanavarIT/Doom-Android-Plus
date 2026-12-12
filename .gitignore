@@ -1,10 +1,27 @@
+# build output
 build/
 .cxx/
 .externalNativeBuild/
 .gradle/
-.idea/
-/captures/
+captures/
+*.apk
+*.aab
+*.o
+*.so
 
-local.properties
-.DS_Store
+# IDE and local settings
+.idea/
+.acside/
+.androidide/
 *.iml
+local.properties
+
+# junk
+*.bak
+*.log
+*.zip
+.DS_Store
+
+# signing keys must never be published
+*.jks
+*.keystore

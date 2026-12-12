@@ -77,7 +77,7 @@ static music_module_t *music_modules[] = {
 #ifdef FEATURE_SOUND
         &music_sdl_module,
 #endif
-        //&music_ma_module,
+        &music_ma_module,
         NULL
 };
 

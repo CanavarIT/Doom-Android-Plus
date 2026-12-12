@@ -217,6 +217,22 @@ void RenderCircle(int x, int y, float radius, uint32_t color)
     glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
+void RenderTriangle(float x1, float y1, float x2, float y2, float x3, float y3, uint32_t color)
+{
+    glUseProgram(circleProgram);
+    glUniform4f(circleProgramUX, 1.0f / lastWidthResize, -1.0f / lastHeightResize, -0.5f, 0.5f);
+    glUniform2f(circleProgramScrn, (float) lastWidthResize, (float) lastHeightResize);
+    glUniform2f(circleProgramLoc, 0.0f, 0.0f);
+    glUniform1f(circleProgramRad, 1.0e7f); // huge radius: no circular clipping
+
+    float fv[9] = { x1, y1, 0, x2, y2, 0, x3, y3, 0 };
+    uint32_t col[3] = { color, color, color };
+
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, fv);
+    glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, 0, col);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
 void RenderImage(uint32_t *data, int x, int y, int w, int h)
 {
     if (w <= 0 || h <= 0) return;

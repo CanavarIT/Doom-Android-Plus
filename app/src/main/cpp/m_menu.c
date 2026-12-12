@@ -1934,3 +1934,77 @@ void M_Init(void)
         EpiDef.numitems--;
     }
 }
+
+// ---- Touch helpers ----
+
+// Name of the slot being edited, or NULL if no name is being typed
+const char *M_PendingSaveName(void)
+{
+    return saveStringEnter ? savegamestrings[saveSlot] : NULL;
+}
+
+// name == NULL means the keyboard dialog was cancelled
+void M_FinishSaveName(const char *name)
+{
+    int len = 0;
+
+    if (!saveStringEnter)
+        return;
+
+    saveStringEnter = 0;
+
+    if (name == NULL)
+    {
+        M_StringCopy(savegamestrings[saveSlot], saveOldString, SAVESTRINGSIZE);
+        return;
+    }
+
+    // The Doom font only has latin capitals, digits and punctuation
+    for (; *name && len < SAVESTRINGSIZE - 1; ++name)
+    {
+        int ch = toupper((unsigned char) *name);
+
+        if (ch == ' ' || (ch >= HU_FONTSTART && ch < HU_FONTSTART + HU_FONTSIZE))
+            savegamestrings[saveSlot][len++] = ch;
+    }
+    savegamestrings[saveSlot][len] = 0;
+
+    if (len == 0)
+        M_snprintf(savegamestrings[saveSlot], SAVESTRINGSIZE, "SAVE %d", saveSlot + 1);
+
+    M_DoSave(saveSlot);
+    S_StartSound(NULL, sfx_swtchx);
+}
+
+// Tap on a menu line, coordinates are in the 320x200 screen
+void M_TouchSelect(int x, int y)
+{
+    int item;
+
+    if (!menuactive || messageToPrint || saveStringEnter || inhelpscreens)
+        return;
+
+    if (x < currentMenu->x - 32 || y < currentMenu->y - 4)
+        return;
+
+    item = (y - currentMenu->y + 4) / LINEHEIGHT;
+
+    if (item >= currentMenu->numitems || !currentMenu->menuitems[item].routine
+        || currentMenu->menuitems[item].status <= 0)
+        return;
+
+    itemOn = item;
+    currentMenu->lastOn = item;
+
+    if (currentMenu->menuitems[item].status == 2)
+    {
+        // slider: left half decreases, right half increases
+        currentMenu->menuitems[item].routine(x >= 160);
+        S_StartSound(NULL, sfx_stnmov);
+    }
+    else
+    {
+        currentMenu->menuitems[item].routine(item);
+        S_StartSound(NULL, sfx_pistol);
+    }
+}

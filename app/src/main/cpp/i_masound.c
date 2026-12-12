@@ -35,97 +35,32 @@
 
 #define NUM_CHANNELS 16
 
-typedef struct allocated_sound_s allocated_sound_t;
+typedef struct {
+    byte *data;
+    ma_uint64 frames;
+    int sample_rate;
+} cached_sound_t;
 
-struct allocated_sound_s {
-    ma_sound *sound;
-    ma_audio_buffer *audio_buffer; //needed for lifetime
-    allocated_sound_t *prev, *next;
-};
+// Every channel owns its own player, so the same effect can overlap with itself
+typedef struct {
+    ma_audio_buffer buffer;
+    ma_sound sound;
+    boolean used;
+} channel_t;
 
 static boolean sound_initialized = False;
-
-static sfxinfo_t *channels_playing[NUM_CHANNELS];
-
+static channel_t channels[NUM_CHANNELS];
 static boolean use_sfx_prefix = True;
-
 static ma_engine engine;
 
-// Doubly-linked list of allocated sounds.
-// When a sound is played, it is moved to the head, so that the oldest
-// sounds not used recently are at the tail.
-static allocated_sound_t *allocated_sounds_head = NULL;
-static allocated_sound_t *allocated_sounds_tail = NULL;
-static size_t allocated_sounds_size = 0;
-
-// Hook a sound into the linked list at the head.
-static void AllocatedSoundLink(allocated_sound_t *snd)
+static void ReleaseChannel(int channel)
 {
-    snd->prev = NULL;
-
-    snd->next = allocated_sounds_head;
-    allocated_sounds_head = snd;
-
-    if (allocated_sounds_tail == NULL)
-        allocated_sounds_tail = snd;
-    else
-        snd->next->prev = snd;
-}
-
-// Allocate a block for a new sound effect.
-static void AllocateSound(sfxinfo_t *sfxinfo, byte *data, size_t len, int sample_rate)
-{
-    // Allocate the sound structure and data.  The data will immediately
-    // follow the structure, which acts as a header.
-    allocated_sound_t *snd = malloc(sizeof(allocated_sound_t));
-    if (snd == NULL)
+    if (!channels[channel].used)
         return;
 
-    ma_audio_buffer_config buffer_config = ma_audio_buffer_config_init(
-            ma_format_u8,
-            1,
-            len/2,
-            data,
-            NULL);
-    buffer_config.sampleRate = sample_rate;
-
-    ma_audio_buffer *audio_buffer = malloc(sizeof(ma_audio_buffer));
-    if (ma_audio_buffer_init(&buffer_config, audio_buffer) != MA_SUCCESS)
-    {
-        free(snd);
-        return;
-    }
-
-    ma_sound *sound = malloc(sizeof(ma_sound));
-    ma_result result = ma_sound_init_from_data_source(&engine, audio_buffer, MA_SOUND_FLAG_DECODE, NULL, sound);
-    if (result != MA_SUCCESS)
-    {
-        free(snd);
-        return;
-    }
-
-    snd->sound = sound;
-    snd->audio_buffer = audio_buffer;
-
-    // driver_data pointer points to the allocated_sound structure.
-    sfxinfo->driver_data = snd;
-
-    // Keep track of how much memory all these cached sounds are using...
-    allocated_sounds_size += len;
-
-    AllocatedSoundLink(snd);
-}
-
-// When a sound stops, check if it is still playing.  If it is not,
-// we can mark the sound data as CACHE to be freed back for other
-// means.
-static void ReleaseSoundOnChannel(int channel)
-{
-    sfxinfo_t *sfxinfo = channels_playing[channel];
-    if (sfxinfo == NULL)
-        return;
-
-    channels_playing[channel] = NULL;
+    ma_sound_uninit(&channels[channel].sound);
+    ma_audio_buffer_uninit(&channels[channel].buffer);
+    channels[channel].used = False;
 }
 
 static void GetSfxLumpName(sfxinfo_t *sfx, char *buf, size_t buf_len)
@@ -178,13 +113,16 @@ static void I_MA_PrecacheSounds(sfxinfo_t *sounds, int num_sounds)
         if (length > lumplen - 8 || length <= 48)
             continue;
 
-        // The DMX sound library seems to skip the first 16 and last 16
-        // bytes of the lump - reason unknown.
-        data += 16;
-        length -= 32;
+        // 8 byte header, then 16 padding bytes at each end of the samples.
+        // One byte is one sample (8-bit mono), so frames == bytes.
+        cached_sound_t *snd = malloc(sizeof(cached_sound_t));
+        if (snd == NULL)
+            continue;
 
-        // Sample rate conversion
-        AllocateSound(sfxinfo, data, length, samplerate);
+        snd->data = data + 8 + 16;
+        snd->frames = length - 32;
+        snd->sample_rate = samplerate;
+        sfxinfo->driver_data = snd;
 
         // don't need the original lump any more
         //W_ReleaseLumpNum(lumpnum);
@@ -193,32 +131,13 @@ static void I_MA_PrecacheSounds(sfxinfo_t *sounds, int num_sounds)
 
 static void I_MA_UpdateSoundParams(int handle, int vol, int sep)
 {
-    if (!sound_initialized || handle < 0 || handle >= NUM_CHANNELS)
+    if (!sound_initialized || handle < 0 || handle >= NUM_CHANNELS || !channels[handle].used)
         return;
 
-    int left = ((254 - sep) * vol) / 127;
-    int right = ((sep) * vol) / 127;
+    float pan = (float)(sep - 127) / 127.0f;
 
-    if (left < 0)
-        left = 0;
-    else if (left > 255)
-        left = 255;
-
-    if (right < 0)
-        right = 0;
-    else if (right > 255)
-        right = 255;
-
-    sfxinfo_t *sfxinfo = channels_playing[handle];
-    if (sfxinfo == NULL)
-        return;
-
-    allocated_sound_t *snd = sfxinfo->driver_data;
-    if (snd == NULL)
-        return;
-
-    ma_sound_set_volume(snd->sound, (float)vol/64.0f);
-    ma_sound_set_pan(snd->sound, (float)(right-left));
+    ma_sound_set_volume(&channels[handle].sound, (float)vol / 64.0f);
+    ma_sound_set_pan(&channels[handle].sound, pan);
 }
 
 // Retrieve the raw data lump index for a given SFX name.
@@ -245,21 +164,30 @@ static int I_MA_StartSound(sfxinfo_t *sfxinfo, int channel, int vol, int sep)
     if (!sound_initialized || channel < 0 || channel >= NUM_CHANNELS)
         return -1;
 
-    // Release a sound effect if there is already one playing
-    // on this channel
-    ReleaseSoundOnChannel(channel);
+    ReleaseChannel(channel);
 
-    allocated_sound_t *snd = sfxinfo->driver_data;
+    cached_sound_t *snd = sfxinfo->driver_data;
     if (snd == NULL)
         return -1;
 
-    // set separation, etc.
+    channel_t *c = &channels[channel];
+    ma_audio_buffer_config config = ma_audio_buffer_config_init(
+            ma_format_u8, 1, snd->frames, snd->data, NULL);
+    config.sampleRate = snd->sample_rate;
+
+    if (ma_audio_buffer_init(&config, &c->buffer) != MA_SUCCESS)
+        return -1;
+
+    if (ma_sound_init_from_data_source(&engine, &c->buffer,
+            MA_SOUND_FLAG_NO_SPATIALIZATION, NULL, &c->sound) != MA_SUCCESS)
+    {
+        ma_audio_buffer_uninit(&c->buffer);
+        return -1;
+    }
+
+    c->used = True;
     I_MA_UpdateSoundParams(channel, vol, sep);
-
-    // play sound
-    ma_sound_start(snd->sound);
-
-    channels_playing[channel] = sfxinfo;
+    ma_sound_start(&c->sound);
 
     return channel;
 }
@@ -269,49 +197,24 @@ static void I_MA_StopSound(int handle)
     if (!sound_initialized || handle < 0 || handle >= NUM_CHANNELS)
         return;
 
-    sfxinfo_t *sfxinfo = channels_playing[handle];
-    if (sfxinfo == NULL)
-        return;
-
-    allocated_sound_t *snd = sfxinfo->driver_data;
-    if (snd == NULL)
-        return;
-
-    ma_sound_stop(snd->sound);
-
-    // Sound data is no longer needed; release the
-    // sound data being used for this channel
-    ReleaseSoundOnChannel(handle);
+    ReleaseChannel(handle);
 }
 
 static boolean I_MA_SoundIsPlaying(int handle)
 {
-    if (!sound_initialized || handle < 0 || handle >= NUM_CHANNELS)
+    if (!sound_initialized || handle < 0 || handle >= NUM_CHANNELS || !channels[handle].used)
         return False;
 
-    sfxinfo_t *sfxinfo = channels_playing[handle];
-    if (sfxinfo == NULL)
-        return False;
-
-    allocated_sound_t *snd = sfxinfo->driver_data;
-    if (snd == NULL)
-        return False;
-
-    return ma_sound_is_playing(snd->sound);
+    return !ma_sound_at_end(&channels[handle].sound);
 }
 
 // Periodically called to update the sound system
 static void I_MA_UpdateSound(void)
 {
-    // Check all channels to see if a sound has finished
     for (int i = 0; i < NUM_CHANNELS; ++i)
     {
-        if (channels_playing[i] && !I_MA_SoundIsPlaying(i))
-        {
-            // Sound has finished playing on this channel,
-            // but sound data has not been released to cache
-            ReleaseSoundOnChannel(i);
-        }
+        if (channels[i].used && !I_MA_SoundIsPlaying(i))
+            ReleaseChannel(i);
     }
 }
 
@@ -319,6 +222,9 @@ static void I_MA_ShutdownSound(void)
 {
     if (!sound_initialized)
         return;
+
+    for (int i = 0; i < NUM_CHANNELS; ++i)
+        ReleaseChannel(i);
 
     ma_engine_uninit(&engine);
 
@@ -331,7 +237,7 @@ static boolean I_MA_InitSound(boolean _use_sfx_prefix)
 
     // No sounds yet
     for (int i = 0; i < NUM_CHANNELS; ++i)
-        channels_playing[i] = NULL;
+        channels[i].used = False;
 
     if (ma_engine_init(NULL, &engine) != MA_SUCCESS) {
         printf("Failed init audio engine.\n");

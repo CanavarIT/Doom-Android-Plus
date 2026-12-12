@@ -65,6 +65,9 @@
 #include "r_local.h"
 
 #include "d_main.h"
+#ifdef __ANDROID__
+#include "android_ui.h"
+#endif
 
 //
 // D-DoomLoop()
@@ -1058,7 +1061,11 @@ void D_DoomMain(void)
     {
         // Auto-detect the configuration dir.
 
+#ifdef __ANDROID__
+        M_SetConfigDir(Android_GetDataDir());
+#else
         M_SetConfigDir(NULL);
+#endif
     }
 
     //!

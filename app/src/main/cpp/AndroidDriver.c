@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 
@@ -9,6 +10,7 @@
 
 #include "AndroidRenderer.h"
 #include "AndroidDriver.h"
+#include "android_ui.h"
 
 static struct android_app *gapp;
 static int OGLESStarted = 0;
@@ -127,7 +129,7 @@ void SetupApplication(void)
     while (!OGLESStarted)
     {
         struct android_poll_source *source;
-        if (ALooper_pollAll(0, 0, &events, (void**)&source) >= 0)
+        if (ALooper_pollOnce(0, 0, &events, (void**)&source) >= 0)
         {
             if (source != NULL) source->process(gapp, source);
         }
@@ -190,57 +192,69 @@ void SetupApplication(void)
     SetupBatchInternal();
 }
 
-int button_x[8] = {-1};
-int button_y[8] = {-1};
+int button_x[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+int button_y[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
 int motion_x[8] = {0};
 int motion_y[8] = {0};
 bool button_down[8] = {false};
+
+// per finger: start point, last x used for turning, tap detection
+static int start_x[8], start_y[8], last_x[8];
+static bool moved[8];
+int tap_x = -1, tap_y = -1;
+int drag_x[8] = {0};
 
 int32_t handle_input(struct android_app *app, AInputEvent *event)
 {
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION)
     {
         int action = AMotionEvent_getAction(event);
-        int whichSource = action >> 8;
+        size_t actionIndex = (action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK)
+                >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
         action &= AMOTION_EVENT_ACTION_MASK;
         size_t pointerCount = AMotionEvent_getPointerCount(event);
-        if (pointerCount > 8) pointerCount = 8;
 
         for (size_t i = 0; i < pointerCount; ++i)
         {
-            int x, y, index;
-            x = (int) AMotionEvent_getX(event, i);
-            y = (int) AMotionEvent_getY(event, i);
-            index = AMotionEvent_getPointerId(event, i);
+            int id = AMotionEvent_getPointerId(event, i);
+            int x = (int) AMotionEvent_getX(event, i);
+            int y = (int) AMotionEvent_getY(event, i);
+            if (id < 0 || id >= 8) continue;
 
-            if (action == AMOTION_EVENT_ACTION_POINTER_DOWN || action == AMOTION_EVENT_ACTION_DOWN)
+            if ((action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN)
+                    && i == actionIndex)
             {
-                int id = index;
-                if (action == AMOTION_EVENT_ACTION_POINTER_DOWN && id != whichSource) continue;
-                button_x[id] = x;
-                button_y[id] = y;
-                motion_x[index] = x;
-                motion_y[index] = y;
+                button_x[id] = start_x[id] = motion_x[id] = last_x[id] = x;
+                button_y[id] = start_y[id] = motion_y[id] = y;
                 button_down[id] = true;
-                ANativeActivity_showSoftInput(gapp->activity, ANATIVEACTIVITY_SHOW_SOFT_INPUT_FORCED);
+                moved[id] = false;
+                drag_x[id] = 0;
             }
-            else if (action == AMOTION_EVENT_ACTION_POINTER_UP || action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL)
+            else if (action == AMOTION_EVENT_ACTION_CANCEL ||
+                    ((action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_POINTER_UP)
+                    && i == actionIndex))
             {
-                int id = index;
-                if (action == AMOTION_EVENT_ACTION_POINTER_UP && id != whichSource) continue;
+                if (action != AMOTION_EVENT_ACTION_CANCEL && !moved[id])
+                {
+                    tap_x = x;
+                    tap_y = y;
+                }
                 button_x[id] = -1;
                 button_y[id] = -1;
                 button_down[id] = false;
             }
-            else if (action == AMOTION_EVENT_ACTION_MOVE)
+            else if (action == AMOTION_EVENT_ACTION_MOVE && button_down[id])
             {
-                motion_x[index] = x;
-                motion_y[index] = y;
+                motion_x[id] = x;
+                motion_y[id] = y;
+                drag_x[id] += x - last_x[id];
+                last_x[id] = x;
+                if (abs(x - start_x[id]) > 30 || abs(y - start_y[id]) > 30)
+                    moved[id] = true;
             }
         }
         return 1;
     }
-    //KEY INPUT IS SIMPLY BROKEN
     return 0;
 }
 
@@ -248,7 +262,7 @@ void HandleInput(void)
 {
     int events;
     struct android_poll_source *source;
-    while (ALooper_pollAll(0, 0, &events, (void**)&source) >= 0)
+    while (ALooper_pollOnce(0, 0, &events, (void**)&source) >= 0)
     {
         if (source != NULL) source->process(gapp, source);
     }
@@ -289,6 +303,12 @@ void handle_cmd(struct android_app *app, int32_t cmd)
         case APP_CMD_DESTROY:
             //This gets called initially after back.
             ANativeActivity_finish(gapp->activity);
+            break;
+        case APP_CMD_PAUSE:
+            I_MA_MusicSuspend(1);
+            break;
+        case APP_CMD_RESUME:
+            I_MA_MusicSuspend(0);
             break;
         default:
             break;
@@ -337,4 +357,17 @@ void android_main(struct android_app *app)
     app->onInputEvent = handle_input;
 
     main(1, argv);
+}
+
+char *Android_GetDataDir(void)
+{
+    static char dir[512];
+    snprintf(dir, sizeof(dir), "%s/", gapp->activity->internalDataPath);
+    mkdir(gapp->activity->internalDataPath, 0700);
+    return dir;
+}
+
+struct ANativeActivity *Android_GetActivity(void)
+{
+    return gapp->activity;
 }

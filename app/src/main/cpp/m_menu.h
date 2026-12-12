@@ -50,4 +50,8 @@ void M_StartControlPanel(void);
 extern int detailLevel;
 extern int screenblocks;
 
+const char *M_PendingSaveName(void);
+void M_FinishSaveName(const char *name);
+void M_TouchSelect(int x, int y);
+
 #endif /* __M_MENU__ */

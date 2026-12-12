@@ -1,4 +1,6 @@
-# Doom-Android
+# Doom-Android-Plus
+
+Fork of [decqart/Doom-Android](https://github.com/decqart/Doom-Android) with saves, music and new touch controls.
 
 Derived from https://github.com/ozkl/doomgeneric.
 Doom-Android requires a wad file called doom.wad to be placed in the assets folder

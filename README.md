@@ -4,7 +4,8 @@ Derived from https://github.com/ozkl/doomgeneric.
 Doom-Android requires a wad file called doom.wad to be placed in the assets folder
 Only tested with shareware wad
 
-![](https://github.com/decqart/Doom-Android/blob/master/doom-screenshot.png)
+<img width="2400" height="1080" alt="1001078935" src="https://github.com/user-attachments/assets/e578fccb-8b5b-4212-b3d8-f05bcedff583" />
+
 
 # Added
 * Saving and loading, with the Android keyboard for naming save slots
